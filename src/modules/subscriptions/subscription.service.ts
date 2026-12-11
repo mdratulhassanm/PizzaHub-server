@@ -629,7 +629,7 @@ const handleCheckoutCompleted = async (
             {
               _id: vendorObjectId,
               role: "vendor",
-              isBlocked: false,
+              isBlocked: { $ne: true },
             },
 
             {
@@ -671,6 +671,127 @@ const handleCheckoutCompleted = async (
 };
 
 // ==========================================
+
+export const reconcilePremiumCheckout = async (
+  vendorId: string,
+  requestedSessionId?: string,
+): Promise<{
+  active: boolean;
+  checked: number;
+  expiresAt: string | null;
+}> => {
+  const vendorObjectId = getVendorObjectId(vendorId);
+
+  const vendor = await getUsersCollection().findOne({
+    _id: vendorObjectId,
+    role: "vendor",
+    isBlocked: { $ne: true },
+  });
+
+  if (!vendor) {
+    throw new SubscriptionServiceError(
+      "Active vendor account not found.",
+      403
+    );
+  }
+
+  if (hasActivePremium(vendor)) {
+    return {
+      active: true,
+      checked: 0,
+      expiresAt:
+        vendor.subscriptionExpiresAt?.toISOString() ?? null,
+    };
+  }
+
+  const transactions = await getTransactionsCollection()
+    .find({
+      vendorId: vendorObjectId,
+      plan: "premium",
+      status: { $in: ["pending", "paid"] },
+      ...(requestedSessionId
+        ? { stripeSessionId: requestedSessionId }
+        : {}),
+    })
+    .sort({ createdAt: -1 })
+    .limit(15)
+    .toArray();
+
+  if (!transactions.length) {
+    return {
+      active: false,
+      checked: 0,
+      expiresAt: null,
+    };
+  }
+
+  const stripe = getStripeClient();
+
+  for (const transaction of transactions) {
+    const checkout = await stripe.checkout.sessions.retrieve(
+      transaction.stripeSessionId
+    );
+
+    if (
+      checkout.status !== "complete" ||
+      checkout.mode !== "subscription" ||
+      (
+        checkout.payment_status !== "paid" &&
+        checkout.payment_status !== "no_payment_required"
+      ) ||
+      checkout.client_reference_id !== vendorId ||
+      checkout.metadata?.vendorId !== vendorId ||
+      checkout.metadata?.plan !== "premium" ||
+      !checkout.subscription
+    ) {
+      continue;
+    }
+
+    const subscriptionId =
+      typeof checkout.subscription === "string"
+        ? checkout.subscription
+        : checkout.subscription.id;
+
+    const subscription =
+      await stripe.subscriptions.retrieve(subscriptionId);
+
+    if (!isSubscriptionActive(subscription)) {
+      continue;
+    }
+
+    const correctPrice = subscription.items.data.some(
+      item => item.price.id === env.STRIPE_PRICE_ID
+    );
+
+    if (!correctPrice) {
+      throw new Error("Stripe subscription price mismatch.");
+    }
+
+    await handleCheckoutCompleted(checkout);
+
+    const updatedVendor =
+      await getUsersCollection().findOne({
+        _id: vendorObjectId,
+      });
+
+    if (updatedVendor && hasActivePremium(updatedVendor)) {
+      return {
+        active: true,
+        checked: transactions.length,
+        expiresAt:
+          updatedVendor.subscriptionExpiresAt?.toISOString()
+          ?? null,
+      };
+    }
+  }
+
+  return {
+    active: false,
+    checked: transactions.length,
+    expiresAt: null,
+  };
+};
+
 // SUBSCRIPTION LIFECYCLE
 // ==========================================
 
