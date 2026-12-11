@@ -56,10 +56,12 @@ async function initializeDatabase(): Promise<void> {
   if (!initializationPromise) {
     initializationPromise = (async () => {
       await connectDB();
-      await ensureOrderIndexes();
-      await ensureCommerceIndexes();
-      await ensureOperationsIndexes();
-      await ensureSubscriptionIndexes();
+      await Promise.all([
+        ensureOrderIndexes(),
+        ensureCommerceIndexes(),
+        ensureOperationsIndexes(),
+        ensureSubscriptionIndexes(),
+      ]);
 
       console.log("PizzaHub database initialized.");
     })();
