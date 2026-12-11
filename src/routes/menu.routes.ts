@@ -3,6 +3,7 @@
 import { verifyToken } from "../middleware/verifyToken.js";
 import { authorizeRoles } from "../middleware/authorizeRoles.js";
 import { uploadMenuImage } from "../middleware/upload.middleware.js";
+import { getMenuImageController } from "../modules/menu/menu-image.controller.js";
 
 import {
   createMenuItemController,
@@ -49,6 +50,7 @@ router.delete(
 // PUBLIC ROUTES
 // ==========================================
 
+router.get("/images/:id", getMenuImageController);
 router.get("/", getPublicMenuItemsController);
 router.get("/:id", getPublicMenuItemByIdController);
 

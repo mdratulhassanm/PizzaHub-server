@@ -22,7 +22,7 @@ import {
   MenuApprovalLimitError,
 } from "./menu.service.js";
 
-import { uploadImageToImgBB } from "../../utils/imgbb.js";
+import { saveMenuImage, removeMenuImage } from "../../utils/menu-image-store.js";
 
 // ==========================================
 // CREATE MENU ITEM (VENDOR)
@@ -63,18 +63,28 @@ export const createMenuItemController = async (
       return;
     }
 
-    const imageUrl = await uploadImageToImgBB(req.file.buffer);
+    const storedImage = await saveMenuImage(req.file.buffer);
 
-    const menuItem = await createMenuItem(req.user.id, {
-      ...validation.data,
-      images: [imageUrl],
-    });
+    try {
+      const menuItem = await createMenuItem(req.user.id, {
+        ...validation.data,
+        images: [storedImage.url],
+      });
 
-    res.status(201).json({
-      success: true,
-      message: "Menu item submitted successfully. Awaiting admin approval.",
-      data: menuItem,
-    });
+      res.status(201).json({
+        success: true,
+        message: "Menu item submitted successfully. Awaiting admin approval.",
+        data: menuItem,
+      });
+    } catch (createError) {
+      try {
+        await removeMenuImage(storedImage.id);
+      } catch (cleanupError) {
+        console.error("Image cleanup error:", cleanupError);
+      }
+
+      throw createError;
+    }
   } catch (error) {
     console.error("Create menu item error:", error);
 
